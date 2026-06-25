@@ -99,11 +99,15 @@ Other people's rooms are entered from the living room. A user can enter another 
 ### Photos
 
 - A user can add a photo from camera or device media.
+- The actual photo file is stored in the owner's Google Drive, not Firebase Storage.
+- Firestore stores only photo metadata and the Google Drive file reference.
 - Photo taken date is used automatically when available.
 - Location sharing is confirmed during photo posting.
 - If location sharing is on, the exact location is stored and can appear on the map.
 - If location sharing is off, the photo does not appear on the map.
 - Photo visibility is `private` or `family`.
+- When visibility changes to `family`, the app grants Google Drive read access to approved family members.
+- When visibility changes to `private`, the app revokes family Drive permissions.
 - Photo calendar screens show photos by date.
 - Photo map screens show only photos with location sharing on.
 - Photo screens subscribe to visible items for the displayed range.
@@ -147,10 +151,21 @@ Realtime updates are required for visible, currently displayed content:
 
 - Firebase Authentication: Google sign-in.
 - Cloud Firestore: users, families, memberships, room access, schedules, photo metadata, threads, reactions, notification settings.
-- Cloud Storage: photo files.
 - Firebase Cloud Messaging: schedule reminder and thread reply notifications.
 - Firebase Crashlytics: crash reporting for release-quality operation.
 - Firebase Security Rules: access control for family membership, room access, and item visibility.
+
+### Google Drive Stack
+
+- Google Drive API: actual photo file storage.
+- Google sign-in remains the identity mechanism; Drive file operations require Drive OAuth consent.
+- OAuth scope: use the least-privilege Drive scope that supports app-created photo files and per-file sharing, with `drive.file` as the target scope.
+- Drive consent should be requested when the user first uses photo upload/sharing, not during basic onboarding if the platform flow allows it.
+- The release process must account for Google OAuth consent screen configuration and any verification required for the selected Drive scope.
+- App-created Drive folder: store uploaded Yohira photos in a predictable app folder in the owner's Drive.
+- Drive permissions: grant `reader` access to approved family members when a photo is shared with the family.
+- Drive permissions: revoke family access when a photo is made private or when a member loses access.
+- Firestore remains the app database; Drive is only the photo file source of truth.
 
 ### Application Modules
 
@@ -159,7 +174,7 @@ Realtime updates are required for visible, currently displayed content:
 - `room`: own room and other member room access.
 - `living`: shared living room summary and realtime subscriptions.
 - `calendar`: schedule list, calendar views, schedule editor.
-- `photo`: photo picker/camera flow, upload, photo calendar, photo map.
+- `photo`: photo picker/camera flow, Drive upload, photo metadata, Drive sharing, photo calendar, photo map.
 - `thread`: schedule/photo thread UI and message handling.
 - `notification`: notification settings, FCM token handling, local reminder scheduling.
 
@@ -214,7 +229,12 @@ Firestore data is organized around family groups.
 - Photo ID.
 - Family ID.
 - Owner user ID.
-- Cloud Storage path.
+- Google Drive file ID.
+- Google Drive owner account ID.
+- Google Drive folder ID.
+- Google Drive MIME type.
+- Google Drive file name.
+- Google Drive permission IDs for family sharing.
 - Taken date.
 - Visibility: `private` or `family`.
 - Location sharing enabled.
@@ -267,9 +287,10 @@ Schedule and photo visibility is enforced by Firebase Security Rules:
 - `family` items are readable by approved members of the same family group.
 - Other people's rooms require approved `roomAccess`.
 - Short statuses are readable by approved members of the same family group.
-- Photo files in Cloud Storage must follow the same visibility decision as photo metadata.
 
 `family` visibility controls whether an item can appear in shared family surfaces such as the living room. `roomAccess` controls whether a viewer can open another member's room surface. `roomAccess` never exposes `private` items.
+
+Photo file access is enforced in both Firestore metadata and Google Drive permissions. A `family` photo must not be marked as shared until Drive `reader` permissions have been granted to the approved family members who should be able to view it. A `private` photo must not retain family Drive permissions.
 
 The UI must clearly show visibility before posting or editing a schedule/photo.
 
@@ -283,7 +304,10 @@ The app should show user-readable error states for:
 - Expired or invalid invite.
 - Join request pending approval.
 - Join request rejected.
+- Google Drive authorization denied.
 - Photo upload failure.
+- Google Drive permission grant or revoke failure.
+- Google Drive file no longer available.
 - Location permission denied.
 - Notification permission denied.
 - Network unavailable or slow.
@@ -313,7 +337,8 @@ Detailed technical errors should be recorded through logging and Crashlytics whe
 ### Repository/Data Tests
 
 - Firestore query construction for visible items.
-- Storage upload metadata flow.
+- Google Drive upload metadata flow.
+- Google Drive permission grant/revoke behavior through a fake Drive client.
 - Fake or Firebase Emulator-backed repository behavior.
 
 ### Security Rules Tests
@@ -323,7 +348,7 @@ Detailed technical errors should be recorded through logging and Crashlytics whe
 - Approved members can read shared family items.
 - Non-owners cannot read private items.
 - Users cannot enter another person's room without approved `roomAccess`.
-- Storage access follows photo metadata visibility.
+- Firestore photo metadata visibility matches expected Drive permission state.
 
 ### UI and Manual QA
 
@@ -332,7 +357,8 @@ Detailed technical errors should be recorded through logging and Crashlytics whe
 - Invite link and QR join flow.
 - Approval flow.
 - Schedule creation and visibility switching.
-- Photo creation, upload, location confirmation, and visibility switching.
+- Photo creation, Drive upload, location confirmation, and visibility switching.
+- Drive permission behavior for shared/private photos.
 - Realtime reflection of visible schedules/photos.
 - Other member room access after approval.
 - Notification category on/off settings.
@@ -344,6 +370,7 @@ Detailed technical errors should be recorded through logging and Crashlytics whe
 - Another user can request to join by invite link or QR code and gain access only after approval.
 - The home screen switches between "自分の部屋" and "リビング".
 - A user can create schedules and photos with `private` or `family` visibility.
+- Photo files are stored in the owner's Google Drive, while Firestore stores metadata and Drive file references.
 - Family-visible schedules/photos appear in the living room and relevant member rooms.
 - Private schedules/photos are not visible to other family members.
 - Short statuses are visible to all approved family members.
@@ -352,7 +379,7 @@ Detailed technical errors should be recorded through logging and Crashlytics whe
 - Visible schedules/photos update in near real time in the displayed screen/range.
 - Photo location is shown on the map only when the user explicitly enables location sharing.
 - Schedule reminder and thread reply notifications can be individually enabled or disabled.
-- Security Rules prevent unauthorized reads and writes for membership, room access, item visibility, and photo storage.
+- Security Rules and Drive permissions prevent unauthorized reads and writes for membership, room access, item visibility, and photo files.
 
 ## Deferred Future Work
 
